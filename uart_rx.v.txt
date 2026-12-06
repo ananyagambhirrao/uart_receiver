@@ -1,0 +1,126 @@
+`timescale 1ns / 1ps
+
+module uart_rx #(
+    parameter integer CLKS_PER_BIT = 16
+)(
+    input  wire       clk,
+    input  wire       rst,
+    input  wire       rx,
+    output reg  [7:0] data,
+    output reg        data_valid,
+    output reg        framing_err
+);
+
+    localparam [1:0] IDLE  = 2'b00,
+                     START = 2'b01,
+                     DATA  = 2'b10,
+                     STOP  = 2'b11;
+
+    reg [1:0]           state;
+    reg [15:0]          clk_cnt;
+    reg [2:0]           bit_idx;
+    reg [7:0]           rx_shift;
+
+   
+    reg  ff1, ff2;
+    reg  rx_prev;
+    wire rx_sync;
+    wire rx_fall;
+    wire sample_tick;
+
+    always @(posedge clk) begin
+        if (rst) begin
+            ff1     <= 1'b1;
+            ff2     <= 1'b1;
+            rx_prev <= 1'b1;
+        end else begin
+            ff1     <= rx;
+            ff2     <= ff1;
+            rx_prev <= rx_sync;
+        end
+    end
+
+    assign rx_sync = ff2;
+    assign rx_fall = rx_prev & ~rx_sync;
+
+    // Midpoint sampling strobe (visible in waveform viewer)
+    assign sample_tick = ((state == START) && (clk_cnt == (CLKS_PER_BIT / 2) - 1)) ||
+                         (((state == DATA) || (state == STOP)) && (clk_cnt == CLKS_PER_BIT - 1));
+
+    // Main Receiver FSM
+    always @(posedge clk) begin
+        if (rst) begin
+            state       <= IDLE;
+            clk_cnt     <= {16{1'b0}};
+            bit_idx     <= 3'd0;
+            rx_shift    <= 8'd0;
+            data        <= 8'd0;
+            data_valid  <= 1'b0;
+            framing_err <= 1'b0;
+        end else begin
+            // Default low so output strobes pulse for exactly 1 clock cycle
+            data_valid  <= 1'b0;
+            framing_err <= 1'b0;
+
+            case (state)
+                IDLE: begin
+                    clk_cnt <= {16{1'b0}};
+                    bit_idx <= 3'd0;
+                    if (rx_fall) begin
+                        state <= START;
+                    end
+                end
+
+                START: begin
+                    if (sample_tick) begin
+                        clk_cnt <= {16{1'b0}};
+                        if (rx_sync == 1'b0) begin
+                            bit_idx <= 3'd0;
+                            state   <= DATA;
+                        end else begin
+                            // Glitch rejected: line returned high before midpoint
+                            state <= IDLE;
+                        end
+                    end else begin
+                        clk_cnt <= clk_cnt + 1'b1;
+                    end
+                end
+
+                DATA: begin
+                    if (sample_tick) begin
+                        clk_cnt  <= {16{1'b0}};
+                        rx_shift <= {rx_sync, rx_shift[7:1]}; // LSB-first shift
+                        if (bit_idx == 3'd7) begin
+                            bit_idx <= 3'd0;
+                            state   <= STOP;
+                        end else begin
+                            bit_idx <= bit_idx + 1'b1;
+                        end
+                    end else begin
+                        clk_cnt <= clk_cnt + 1'b1;
+                    end
+                end
+
+                STOP: begin
+                    if (sample_tick) begin
+                        clk_cnt <= {16{1'b0}};
+                        if (rx_sync == 1'b1) begin
+                            data       <= rx_shift;
+                            data_valid <= 1'b1;
+                        end else begin
+                            framing_err <= 1'b1;
+                        end
+                        state <= IDLE;
+                    end else begin
+                        clk_cnt <= clk_cnt + 1'b1;
+                    end
+                end
+
+                default: begin
+                    state <= IDLE;
+                end
+            endcase
+        end
+    end
+
+endmodule
