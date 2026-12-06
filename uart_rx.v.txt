@@ -43,11 +43,11 @@ module uart_rx #(
     assign rx_sync = ff2;
     assign rx_fall = rx_prev & ~rx_sync;
 
-    // Midpoint sampling strobe (visible in waveform viewer)
+  
     assign sample_tick = ((state == START) && (clk_cnt == (CLKS_PER_BIT / 2) - 1)) ||
                          (((state == DATA) || (state == STOP)) && (clk_cnt == CLKS_PER_BIT - 1));
 
-    // Main Receiver FSM
+   
     always @(posedge clk) begin
         if (rst) begin
             state       <= IDLE;
@@ -58,7 +58,7 @@ module uart_rx #(
             data_valid  <= 1'b0;
             framing_err <= 1'b0;
         end else begin
-            // Default low so output strobes pulse for exactly 1 clock cycle
+           
             data_valid  <= 1'b0;
             framing_err <= 1'b0;
 
@@ -78,7 +78,7 @@ module uart_rx #(
                             bit_idx <= 3'd0;
                             state   <= DATA;
                         end else begin
-                            // Glitch rejected: line returned high before midpoint
+                          
                             state <= IDLE;
                         end
                     end else begin
@@ -89,7 +89,7 @@ module uart_rx #(
                 DATA: begin
                     if (sample_tick) begin
                         clk_cnt  <= {16{1'b0}};
-                        rx_shift <= {rx_sync, rx_shift[7:1]}; // LSB-first shift
+                        rx_shift <= {rx_sync, rx_shift[7:1]}; 
                         if (bit_idx == 3'd7) begin
                             bit_idx <= 3'd0;
                             state   <= STOP;
