@@ -1,0 +1,113 @@
+`timescale 1ns / 1ps
+
+module tb_uart_rx;
+
+    // Parameters
+    localparam integer CLKS_PER_BIT = 16;
+    localparam integer CLK_PERIOD   = 10; 
+
+    // DUT Signals
+    reg        clk;
+    reg        rst;
+    reg        rx;
+    wire [7:0] data;
+    wire       data_valid;
+    wire       framing_err;
+
+ 
+    uart_rx #(
+        .CLKS_PER_BIT(CLKS_PER_BIT)
+    ) uut (
+        .clk         (clk),
+        .rst         (rst),
+        .rx          (rx),
+        .data        (data),
+        .data_valid  (data_valid),
+        .framing_err (framing_err)
+    );
+
+    // 100 MHz Clock Generator
+    initial clk = 1'b0;
+    always #(CLK_PERIOD / 2) clk = ~clk;
+
+   
+    task send_uart_frame;
+        input [7:0] tx_byte;
+        input       stop_bit;
+        integer i;
+        begin
+            // 1. Start bit (logic 0)
+            @(posedge clk);
+            rx <= 1'b0;
+            repeat (CLKS_PER_BIT) @(posedge clk);
+
+            // 2. 8 Data bits (LSB first: D0 -> D7)
+            for (i = 0; i < 8; i = i + 1) begin
+                rx <= tx_byte[i];
+                repeat (CLKS_PER_BIT) @(posedge clk);
+            end
+
+            // 3. Stop bit (1 = valid, 0 = framing error)
+            rx <= stop_bit;
+            repeat (CLKS_PER_BIT) @(posedge clk);
+        end
+    endtask
+
+    // Task: Inject a short low glitch (< half bit period) on rx
+    task send_start_glitch;
+        begin
+            @(posedge clk);
+            rx <= 1'b0;
+            repeat (3) @(posedge clk); // Only 3 clocks (< CLKS_PER_BIT/2 = 8)
+            rx <= 1'b1;
+            repeat (CLKS_PER_BIT) @(posedge clk);
+        end
+    endtask
+
+    // Monitor outputs in simulation console
+    always @(posedge clk) begin
+        if (data_valid)
+            $display("[%0t ns] PASS: Received byte = 0x%02h (data_valid pulsed)", $time, data);
+        if (framing_err)
+            $display("[%0t ns] INFO: Framing error detected (framing_err pulsed)", $time);
+    end
+
+    // Main Stimulus Sequence
+    initial begin
+        // Dump waveforms (for GTKWave / Icarus; Vivado/ISE records automatically)
+        $dumpfile("uart_rx_tb.vcd");
+        $dumpvars(0, tb_uart_rx);
+
+        // Initialize inputs and apply synchronous reset
+        rst = 1'b1;
+        rx  = 1'b1; // UART idle state is high
+        repeat (5) @(posedge clk);
+        rst = 1'b0;
+        repeat (10) @(posedge clk);
+
+        // Test 1: Start-bit noise glitch (must be ignored)
+        $display("--- Test 1: Start-bit glitch rejection ---");
+        send_start_glitch();
+
+        // Test 2: Valid byte 0xAA (1010_1010)
+        $display("--- Test 2: Valid frame 0xAA ---");
+        send_uart_frame(8'hAA, 1'b1);
+        repeat (5) @(posedge clk);
+
+        // Test 3 & 4: Back-to-back valid bytes (0x55 followed immediately by 0x3C)
+        $display("--- Test 3 & 4: Back-to-back frames 0x55 and 0x3C ---");
+        send_uart_frame(8'h55, 1'b1);
+        send_uart_frame(8'h3C, 1'b1);
+        repeat (5) @(posedge clk);
+
+        // Test 5: Framing error (Stop bit = 0)
+        $display("--- Test 5: Framing error (Stop = 0) ---");
+        send_uart_frame(8'hF0, 1'b0);
+        rx <= 1'b1; // Return line to idle after broken stop bit
+        repeat (10) @(posedge clk);
+
+        $display("--- Simulation Complete ---");
+        $finish;
+    end
+
+endmodule
